@@ -109,6 +109,7 @@ const unsubscribe = auth.onRefresh((token) => {
 | `expiresIn` | `number \| null` | Seconds until actual expiry, or null |
 | `authorizationHeader` | `string \| null` | `Bearer <token>` or null |
 | `getAccessToken()` | `Promise<string>` | Async valid token with lazy refresh |
+| `refresh(scopes?)` | `Promise<string>` | Force acquisition now; replacement scopes are adopted only on success |
 | `tokenResponse()` | `LiveTokenResponse` | Getter-backed token response for `fhirclient` |
 | `fhirClient` | `FhirClientState` | Spread into `FHIR.client(...)`; writable outer, live token |
 | `authHeaders` | `AuthHeaders` | `{ Authorization }` for `fetch`, or `{}` when no token |

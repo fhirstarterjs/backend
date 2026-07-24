@@ -25,6 +25,12 @@ export const doRefresh = (config: AuthConfig, state: ProviderState, cred: Resolv
       .finally(() => emitVoid(state.endListeners)))
 }
 
+/** Force a fresh acquisition, letting any in-flight refresh settle first so config changes take effect. */
+export const forceRefresh = async (config: AuthConfig, state: ProviderState, cred: ResolvedCredential): Promise<string> => {
+   if (state.refreshPromise) await state.refreshPromise.catch(() => {})
+   return doRefresh(config, state, cred)
+}
+
 /** Schedule the next proactive refresh (or a backoff retry after a failure). */
 export const scheduleRefresh = (config: AuthConfig, state: ProviderState, cred: ResolvedCredential): void => {
    if (state.refreshTimer) clearTimeout(state.refreshTimer)

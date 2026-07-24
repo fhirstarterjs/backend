@@ -14,6 +14,8 @@ interface Provider {
    readonly authorizationHeader: string | null
    /** Returns a valid access token. Refreshes if past the refresh window; degrades gracefully on failure. */
    getAccessToken(): Promise<string>
+   /** Force a token acquisition now, optionally replacing scopes (adopted only on success). */
+   refresh(scopes?: string | string[]): Promise<string>
    /** Returns a getter-backed token response object for use with official `fhirclient`. */
    tokenResponse(): LiveTokenResponse
    /**
