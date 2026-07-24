@@ -4,7 +4,7 @@ import { getJwks } from "./jwks.js"
 import { memoryStore } from "./store.js"
 import { subscribe } from "./events.js"
 import { validate } from "./validate.js"
-import { doRefresh, forceRefresh } from "./refresh.js"
+import { doRefresh, reacquire } from "./refresh.js"
 
 /**
  * Create a SMART Backend Services auth provider, acquire the first token, and begin the
@@ -84,11 +84,11 @@ const fhirStarter = async (config: AuthConfig): Promise<Provider> => {
          return t ? `Bearer ${t}` : null
       },
       getAccessToken,
-      refresh: async (scopes?: string | string[]): Promise<string> => {
+      applyScopes: async (scopes: string | string[]): Promise<string> => {
          const prev = config.scopes
-         scopes !== undefined && (config.scopes = scopes)
+         config.scopes = scopes
          try {
-            return await forceRefresh(config, state, cred)
+            return await reacquire(config, state, cred)
          } catch (err) {
             config.scopes = prev
             throw err

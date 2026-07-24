@@ -25,8 +25,8 @@ export const doRefresh = (config: AuthConfig, state: ProviderState, cred: Resolv
       .finally(() => emitVoid(state.endListeners)))
 }
 
-/** Force a fresh acquisition, letting any in-flight refresh settle first so config changes take effect. */
-export const forceRefresh = async (config: AuthConfig, state: ProviderState, cred: ResolvedCredential): Promise<string> => {
+/** Re-acquire a token, letting any in-flight refresh settle first so a scope change takes effect. */
+export const reacquire = async (config: AuthConfig, state: ProviderState, cred: ResolvedCredential): Promise<string> => {
    if (state.refreshPromise) await state.refreshPromise.catch(() => {})
    return doRefresh(config, state, cred)
 }
