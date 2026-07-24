@@ -1,6 +1,6 @@
 {
    "name": "@fhirstarter/backend",
-   "version": "2.0.0",
+   "version": "2.1.0",
    "description": "Server-side SMART on FHIR Backend Services (client credentials) auth engine. Owns JWT assertion, JWKS, and a proactive refresh loop, then hands off a flat token surface any FHIR client can spread in.",
    "keywords": [
       "fhir",
