@@ -71,10 +71,10 @@
       "prepare": "npm run build"
    },
    "dependencies": {
-      "jose": "^6.2.4"
+      "jose": "^6.3.1"
    },
    "devDependencies": {
-      "@types/node": "^26.1.1",
-      "typescript": "^7.0.2"
+      "@types/node": "^26.6.12",
+      "typescript": "^7.1.2"
    }
 }
