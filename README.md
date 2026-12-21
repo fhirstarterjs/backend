@@ -1,38 +1,24 @@
 # @fhirstarter/backend
 
-[![npm](https://img.shields.io/npm/v/@fhirstarter/backend)](https://www.npmjs.com/package/@fhirstarter/backend)
-[![CI](https://github.com/fhirstarterjs/backend/actions/workflows/ci.yml/badge.svg)](https://github.com/fhirstarterjs/backend/actions/workflows/ci.yml)
-[![Publish](https://github.com/fhirstarterjs/backend/actions/workflows/publish.yml/badge.svg)](https://github.com/fhirstarterjs/backend/actions/workflows/publish.yml)
+[![npm][npm-badge]][npm] [![CI][ci-badge]][ci] [![Publish][pub-badge]][pub]
 
-The server-side half of `@fhirstarter`: a SMART on FHIR **Backend Services**
-(client credentials) auth engine. It owns the JWT client assertion, JWKS
-derivation, and a proactive refresh loop that keeps a valid token ready at all
-times, then stays out of your way. Because it never touches FHIR itself, the
-result is a flat handoff you spread into whatever client you already use:
-`FHIR.client(auth.fhirClient)`, `auth.authHeaders` for `fetch`, or
-`auth.onRefresh(...)` to feed `fhir-kit-client`.
+[npm-badge]: https://img.shields.io/npm/v/@fhirstarter/backend
+[npm]: https://www.npmjs.com/package/@fhirstarter/backend
+[ci-badge]:
+https://github.com/fhirstarterjs/backend/actions/workflows/ci.yml/badge.svg
+[ci]: https://github.com/fhirstarterjs/backend/actions/workflows/ci.yml
+[pub-badge]:
+https://github.com/fhirstarterjs/backend/actions/workflows/publish.yml/badge.svg
+[pub]: https://github.com/fhirstarterjs/backend/actions/workflows/publish.yml
 
-> Launching from an EHR instead? See the sister project
-> **[@fhirstarter/ehr](https://github.com/fhirstarterjs/ehr)**, a turnkey SMART
-> **EHR-launch** wrapper with Vue/React components.
+Use `@fhirstarter/backend` for unattended access to FHIR resources through
+SMART on FHIR Backend Services (client credentials). It signs JWT client
+assertions, derives your public JWKS, and refreshes access tokens proactively.
+Your FHIR client makes the requests.
 
-
-## Contents
-
-- [Install](#install)
-- [Usage](#usage)
-- [Other FHIR clients](#other-fhir-clients)
-- [API](#api)
-- [Thumbprint](#thumbprint)
-- [JWKS](#jwks)
-- [Key rotation](#key-rotation)
-- [Shared token store](#shared-token-store)
-- [Transport & retries](#transport--retries)
-- [Events](#events)
-- [Validation](#validation)
-- [Compatibility](#compatibility)
-- [Scripts](#scripts)
-- [Notes](#notes)
+> Launching from an EHR? See
+> [@fhirstarter/ehr](https://github.com/fhirstarterjs/ehr) for SMART EHR
+> launch components for Vue and React.
 
 ## Install
 
@@ -40,10 +26,10 @@ result is a flat handoff you spread into whatever client you already use:
 npm install @fhirstarter/backend
 ```
 
-## Usage
+## Basic usage
 
-This example uses the official `fhirclient` package as the FHIR client;
-`fhirStarter` only manages auth.
+Install `fhirclient` separately for this example. Pass `auth.fhirClient` to
+`FHIR.client()` so it reads the current token on each request.
 
 ```ts
 import FHIR from "fhirclient"
@@ -53,30 +39,29 @@ const auth = await fhirStarter({
    serverUrl: "https://fhir.epic.com/interconnect-fhir-oauth/api/FHIR/R4",
    clientId: "your-client-id",
    privateKey: process.env.FHIR_PRIVATE_KEY!, // base64-encoded PKCS#8 PEM
-   tokenEndpointUrl: "https://fhir.epic.com/interconnect-fhir-oauth/oauth2/token",
+   tokenEndpointUrl:
+      "https://fhir.epic.com/interconnect-fhir-oauth/oauth2/token",
    scopes: ["system/Patient.rs", "system/Observation.rs"],
 })
 
 const client = FHIR.client(auth.fhirClient)
-
 const bundle = await client.request("Patient?family=Smith")
 ```
 
-`await fhirStarter(config)` fetches the first token, starts the proactive refresh
-loop, and resolves to a ready provider; it rejects if config is invalid or the
-first token request fails. `auth.fhirClient` is a ready-to-spread `FHIR.client(...)`
-argument built from your `serverUrl` and a live `tokenResponse`, so `fhirclient`
-always reads the latest token per request.
-
-`fhirStarter` does not fetch FHIR resources and does not bundle a FHIR client. It
-manages authentication and refresh; the FHIR client does the rest.
+`await fhirStarter(config)` acquires the first token and starts the refresh
+loop. It rejects if the configuration is invalid or the first acquisition
+fails. `auth.fhirClient` includes your `serverUrl` and a live `tokenResponse`.
 
 `privateKey` can be PKCS#8 PEM text, a `Buffer`, or a base64-encoded PEM string
 (the preferred form for environment variables). File paths are not supported.
 
 ## Other FHIR clients
 
-For raw `fetch` or any HTTP client, spread the current auth headers:
+### `fetch`
+
+Read `auth.authHeaders` on each request. It returns
+`{ Authorization: "Bearer <token>" }` when a valid token is cached or `{}`
+otherwise.
 
 ```ts
 const res = await fetch(`${auth.serverUrl}/Patient?family=Smith`, {
@@ -84,13 +69,18 @@ const res = await fetch(`${auth.serverUrl}/Patient?family=Smith`, {
 })
 ```
 
-`auth.authHeaders` is `{ Authorization: "Bearer <token>" }` when a valid token is
-cached, or `{}` otherwise. Read it per request so it always reflects the latest
-token. `auth.accessToken` and `auth.expiresAt` (epoch ms) expose the raw values.
+For other HTTP clients, `auth.accessToken` exposes the raw token and
+`auth.expiresAt` gives its expiry in milliseconds since the Unix epoch.
 
-For clients with a bearer token setter (e.g. `fhir-kit-client`):
+### `fhir-kit-client`
+
+Set the bearer token on your existing client before subscribing. `onRefresh`
+fires only on subsequent successful acquisitions, not on the first acquisition
+or when you subscribe.
 
 ```ts
+client.bearerToken = await auth.getAccessToken()
+
 const unsubscribe = auth.onRefresh((token) => {
    client.bearerToken = token
 })
@@ -98,192 +88,176 @@ const unsubscribe = auth.onRefresh((token) => {
 
 ## API
 
-`await fhirStarter(config)` resolves to a ready provider (no `new`)
+The default ESM export, `fhirStarter(config: AuthConfig)`, returns a
+`Promise<Provider>`. Its helpers are properties of `fhirStarter`, not named
+exports.
 
-| Member | Returns | Description |
+### Configuration
+
+Supply `serverUrl`, `clientId`, `tokenEndpointUrl`, `scopes` and credentials.
+Use a space-delimited string or a string array for `scopes`.
+
+- SMART Backend Services: `clientAuthMethod` defaults to `"private_key_jwt"`.
+  Supply a PKCS#8 `privateKey` for RSA (RS384) or P-384 EC (ES384).
+- For shared secrets, supply `clientSecret` and set `clientAuthMethod` to
+   `"client_secret_basic"` or `"client_secret_post"`.
+
+### Provider
+
+These properties read the cache without requesting a token. The nullable
+values return `null` when no unexpired token is available.
+
+| Property | Type | Value |
 |---|---|---|
-| `serverUrl` | `string` | FHIR base URL from config |
-| `accessToken` | `string \| null` | Current valid token, or null if expired |
-| `expiresAt` | `number \| null` | Epoch ms of actual expiry, or null |
-| `token` | `string \| null` | Alias of `accessToken` |
-| `expiresIn` | `number \| null` | Seconds until actual expiry, or null |
-| `authorizationHeader` | `string \| null` | `Bearer <token>` or null |
-| `getAccessToken()` | `Promise<string>` | Async valid token with lazy refresh |
-| `applyScopes(scopes)` | `Promise<string>` | Re-acquire with a new scope set now; adopted only on success (refresh is otherwise automatic) |
-| `tokenResponse()` | `LiveTokenResponse` | Getter-backed token response for `fhirclient` |
-| `fhirClient` | `FhirClientState` | Spread into `FHIR.client(...)`; writable outer, live token |
-| `authHeaders` | `AuthHeaders` | `{ Authorization }` for `fetch`, or `{}` when no token |
-| `onRefresh(callback)` | `() => void` | Subscribe to token **re-acquisitions**; returns unsubscribe |
-| `onRefreshStart(callback)` | `() => void` | Fires when a token request begins |
-| `onRefreshEnd(callback)` | `() => void` | Fires when a token request ends (success or failure) |
-| `onError(callback)` | `() => void` | Fires on failure with a redacted `RefreshError` |
-| `fhirStarter.thumbprint(privateKey)` | `string` | RFC 7638 JWK Thumbprint (base64url SHA-256) |
-| `fhirStarter.memoryStore()` | `TokenStore` | Single-process reference token store (handy for tests) |
-| `fhirStarter.validate(config)` | `ValidationResult` | Offline config check returning `{ ok, problems }` (no network) |
-| `fhirStarter.getJwks(config)` | `Promise<JwkSet>` | Public JWKS from a private-key config (offline, no token request) |
+| `serverUrl` | `string` | FHIR base URL |
+| `accessToken` | `string \| null` | Access token |
+| `token` | `string \| null` | Alias for `accessToken` |
+| `expiresAt` | `number \| null` | Unix expiry time in milliseconds |
+| `expiresIn` | `number \| null` | Seconds left, rounded up |
+| `authorizationHeader` | `string \| null` | `Bearer <token>` |
+| `authHeaders` | `AuthHeaders` | Authorization header snapshot or `{}` |
+| `fhirClient` | `FhirClientState` | Writable state for `FHIR.client()` |
 
-`fhirStarter.getJwks(config)` strips private key material; host the output JSON at
-your registered JWKS URL and pass that URL as `jwksUrl` so the JWT `jku` header is
-set automatically. It runs offline but still expects a complete private-key config.
+- `getAccessToken()` returns a `Promise<string>`. Concurrent calls share a
+  refresh when one is due. If it fails, the provider returns the cached token
+  only if it hasn't expired. Otherwise, the promise rejects.
+- `applyScopes(scopes)` returns a `Promise<string>` for the new scope set.
+  It waits for any current refresh, then acquires a token. On failure, it
+  restores the previous scopes and leaves the cached token in place.
+- `tokenResponse()` returns a `LiveTokenResponse` with `token_type`, `scope`,
+  `access_token` and `expires_in`. The last two read as `undefined` after
+  expiry. Each `fhirClient` state includes a live response.
 
-## Thumbprint
+If `fhirclient` clears its state after a 401, recreate the client with
+`FHIR.client(auth.fhirClient)`. For clients that copy the token, use
+`onRefresh` to update or recreate the client.
 
-Derive a deterministic `kid` from a private key without instantiating the class:
+### Events
+
+Each subscription returns an unsubscribe function (`() => void`). Events
+cover acquisitions after the first and do not replay on subscription.
+
+| Subscription | When the callback runs |
+|---|---|
+| `onRefreshStart(callback)` | Before store lookup or token requests |
+| `onRefresh(callback)` | On success, with the token, including shared tokens |
+| `onError(callback)` | On final failure, with a `RefreshError` |
+| `onRefreshEnd(callback)` | After success or failure |
+
+One start/end pair covers all retries. Synchronous listener exceptions do
+not interrupt refresh. `RefreshError` includes `message` and optional HTTP
+`status`. Redaction is partial, so treat error messages as sensitive.
+
+### Helpers
+
+These helpers run offline without creating a provider.
+
+| Helper | Returns |
+|---|---|
+| `fhirStarter.validate(config)` | `ValidationResult` |
+| `fhirStarter.thumbprint(privateKey)` | `string` |
+| `fhirStarter.getJwks(config)` | `Promise<JwkSet>` |
+| `fhirStarter.memoryStore()` | `TokenStore` |
+
+## Validation
+
+`validate` checks HTTPS endpoints, client ID, scope count and credentials.
+For private keys, it checks parsing, signing algorithms and unique `kid` values
+across active and retired keys. Only a token request can confirm that the
+authorization server accepts the credentials and scopes.
 
 ```ts
-import fhirStarter from "@fhirstarter/backend"
-
-const kid = fhirStarter.thumbprint(pemOrBuffer)
-console.log(kid) // base64url SHA-256 of the canonical public JWK (RSA or EC)
+const { ok, problems } = fhirStarter.validate(config)
+if (!ok) throw new Error(problems.join("\n"))
 ```
 
-This implements RFC 7638: the SHA-256 of the sorted canonical JWK members
-(`{e, kty, n}` for RSA, `{crv, kty, x, y}` for EC), base64url-encoded. Use it as
-the `keyId` when registering your JWKS.
+## JWKS and thumbprints
 
-## JWKS
-
-Some SMART Backend Services registrations require a public JWKS URL when using
-`jku`. Generate it from the same private key you use for auth:
+Pass the complete private key configuration to `getJwks`. The resulting JSON
+contains only public key material.
 
 ```ts
 import { writeFileSync } from "node:fs"
-import fhirStarter from "@fhirstarter/backend"
 
-// Offline static: no provider, no token request.
-const jwks = await fhirStarter.getJwks({
-   serverUrl: "https://fhir.example/r4",
-   clientId: "your-client-id",
-   privateKey: process.env.FHIR_PRIVATE_KEY!, // base64-encoded PKCS#8 PEM
-   tokenEndpointUrl: "https://fhir.epic.com/interconnect-fhir-oauth/oauth2/token",
-   scopes: ["system/Patient.rs"],
-   keyId: "my-key-id",
-   jwksUrl: "https://example.com/.well-known/jwks.json",
-})
+const jwks = await fhirStarter.getJwks(config)
 writeFileSync("./jwks.json", JSON.stringify(jwks, null, 3))
 ```
 
-Host `jwks.json` at the exact URL you register with your authorization server,
-then pass that URL as `jwksUrl`. If you set `keyId`, the generated key includes
-`kid`, and signed JWTs use the same `kid` header. If you omit `keyId`, the `kid`
-defaults to the key's RFC 7638 thumbprint.
+Host `jwks.json` at the URL registered with your authorization server. Set
+`jwksUrl` to that URL to include it in the JWT `jku` header. `keyId` sets
+`kid` in both the public JWK and the signed JWT.
 
-## Key rotation
+By default, `kid` is `fhirStarter.thumbprint(config.privateKey)`. This RFC 7638
+thumbprint is the base64url-encoded SHA-256 hash of the canonical public JWK
+members: `e`, `kty`, `n` for RSA or `crv`, `kty`, `x`, `y` for EC.
 
-To rotate without downtime, publish the new key alongside the old one during an
-overlap window. Set the new key as `privateKey` (signing switches to it
-immediately) and list the previous key in `retiredKeys` so
-`fhirStarter.getJwks(config)` keeps publishing its public JWK for verifiers that
-cached the old JWKS:
+### Key rotation
 
-```ts
-const auth = await fhirStarter({
-   serverUrl: "https://fhir.example/r4",
-   clientId: "your-client-id",
-   privateKey: process.env.FHIR_NEW_KEY!,      // active, signs all assertions
-   retiredKeys: [process.env.FHIR_OLD_KEY!],   // publish-only, never signs
-   tokenEndpointUrl: "https://auth.example/token",
-   scopes: ["system/Patient.rs"],
-})
-```
+1. Prepare a new configuration with the new `privateKey` and the old key in
+   `retiredKeys`. Publish both public keys with `getJwks`.
+2. Wait one JWKS cache lifetime, then create a new provider with the new
+   configuration. Only `privateKey` signs assertions.
+3. Keep the old public key available for another cache lifetime plus five
+   minutes (the assertion lifetime). Then remove it and republish the JWKS.
 
-Sequence: publish the successor in JWKS → wait through the JWKS cache lifetime →
-make it active → keep the retired key through the cache lifetime plus the max
-assertion lifetime (5 min), then drop it from `retiredKeys`. Each key is
-published under its own `kid` (its thumbprint unless overridden).
-
-If a retired key was published under a custom `kid` while active, pass it as a
-`{ key, keyId }` pair so `fhirStarter.getJwks(config)` republishes it under the
-same `kid` (otherwise it falls back to the thumbprint):
+For a retired key, pass the old private key directly if it used its thumbprint.
+Otherwise, preserve its original `kid` with `{ key, keyId }`:
 
 ```ts
-retiredKeys: [{ key: process.env.FHIR_OLD_KEY!, keyId: "old-kid" }],
+const nextConfig = {
+   ...config,
+   privateKey: process.env.FHIR_NEW_KEY!,
+   keyId: "new-kid",
+   retiredKeys: [{ key: config.privateKey, keyId: "old-kid" }],
+}
 ```
 
 ## Shared token store
 
-By default each provider refreshes independently. When you run several processes
-under the same client identity, pass a `tokenStore` so they coordinate: only one
-process fetches a token at a time (via an owner-scoped lease) and the others
-adopt the shared result, avoiding refresh storms.
+Providers refresh independently by default. Set `tokenStore` to coordinate
+providers with the same token endpoint, client ID, authentication method and
+scopes. A lease holder requests a token while peers wait for a shared result.
+
+Share one `fhirStarter.memoryStore()` instance within a process. Across
+processes, use a `TokenStore` backed by Redis or a database. Leases must be
+atomic and owner-specific. `setUnderLease` must write only if the caller
+still holds the lease.
 
 ```ts
-const auth = await fhirStarter({
-   serverUrl: "https://fhir.example/r4",
-   clientId: "your-client-id",
-   privateKey: process.env.FHIR_PRIVATE_KEY!,
-   tokenEndpointUrl: "https://auth.example/token",
-   scopes: ["system/Patient.rs"],
-   tokenStore: myRedisStore, // implements the TokenStore interface
-})
+const auth = await fhirStarter({ ...config, tokenStore: myRedisStore })
 ```
 
-`fhirStarter.memoryStore()` is a single-process reference implementation (handy
-for tests). For real multi-process coordination, supply a store backed by Redis,
-a database, or similar. The store contract requires atomic, owner-scoped leases
-and a `setUnderLease` that writes only while the caller still holds the lease.
+## Token requests and retries
 
-## Transport & retries
+The provider retries rejected `fetch()` calls and HTTP 408, 429 and 5xx
+responses. It does not retry malformed JSON in a successful response.
+Other 4xx responses, including `invalid_client` and `invalid_scope`, fail
+immediately. A valid `Retry-After` overrides exponential backoff with jitter.
+Each JWT attempt uses a fresh assertion with a new `jti`.
 
-Token requests retry transient failures with exponential backoff and jitter.
-Only network errors and HTTP 408/429/5xx are retried; permanent 4xx such as
-`invalid_client` or `invalid_scope` fail immediately. A `Retry-After` header is
-honored when present. Each retry builds a fresh JWT assertion (new `jti`).
-
-Tune via config: `timeoutMs` (per-attempt, default 30000), `maxAttempts`
-(default 3), and `backoffMs` (base delay, default 500).
-
-## Events
-
-`onRefresh(cb)` fires on every successful token acquisition after the first
-(including a token adopted from a shared store), not on the initial acquisition
-or a late subscription. Use it to push tokens into clients that cache them:
-
-```ts
-auth.onRefresh((token) => (client.bearerToken = token))
-```
-
-`onRefreshStart` / `onRefreshEnd` bracket each token acquisition attempt;
-`onError` delivers a redacted `RefreshError` (`{ message, status? }`) that never
-contains tokens or secrets. Subscriptions observe attempts after the provider
-resolves; initial failures reject `fhirStarter(config)`. All four return an
-unsubscribe function, and listener exceptions never break refresh handling.
-
-## Validation
-
-`fhirStarter.validate(config)` runs a fast, offline check of the config: HTTPS
-FHIR and token endpoints, non-empty scopes, key parsing, supported algorithm
-(RS384/ES384), and unique `kid`s across active and retired keys. It makes no
-network calls and returns `{ ok, problems }`:
-
-```ts
-const { ok, problems } = fhirStarter.validate(config)
-if (!ok) throw new Error(`Invalid config: ${problems.join("; ")}`)
-```
-
-Actual credential/scope acceptance can only be proven by a real token request,
-so treat a successful `await fhirStarter(config)` as the true integration check.
-
-## Compatibility
-
-`fhirClient` and `tokenResponse()` are designed for `fhirclient.request()`, which
-reads the token per request. If a client copies the token at construction time
-instead, use `onRefresh()` to update or recreate that client. If `fhirclient`
-clears its internal state after a 401, recreate the client with `auth.fhirClient`.
+| Option | Default | Meaning |
+|---|---|---|
+| `timeoutMs` | `30000` | Timeout per attempt in milliseconds |
+| `maxAttempts` | `3` | Total attempts, including the first |
+| `backoffMs` | `500` | Base retry delay in milliseconds |
 
 ## Scripts
 
-| Command | What |
+| Command | Action |
 |---|---|
 | `npm run check` | `tsc --noEmit` |
-| `npm run build` | Compile to `dist/` |
+| `npm run clean` | Remove `dist/` |
+| `npm run build` | Clean and compile with `tsconfig.build.json` |
+| `npm run prepare` | Run `npm run build` |
 
 ## Notes
 
-- `await fhirStarter(config)` fetches the first token and begins the proactive
-  refresh loop automatically; the resolved provider is ready to use
-- Tokens are cached with separate refresh and expiry timestamps; if a refresh
-  fails but the token is not yet expired, the old token remains usable
-- Concurrent callers share a single in-flight token refresh
-- JWT assertions are signed RS384 (RSA) or ES384 (P-384 EC), expire after 5 minutes
-- Requires Node 20+, a PKCS#8 RSA or P-384 EC key, and SMART Backend Services scopes
+- Requires Node.js 20 or later.
+- The provider schedules refresh before expiry by 60 seconds or half the
+   token lifetime, whichever is shorter. The minimum delay is one second.
+- If a scheduled refresh fails, the provider retries after 10, 20, then 40
+   seconds and every 60 seconds thereafter until it succeeds.
+
+## License
+
+[Kopimi](LICENSE.md)
